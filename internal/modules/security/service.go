@@ -63,15 +63,15 @@ type LockedAccount struct {
 
 // Dashboard is the security overview.
 type Dashboard struct {
-	FailedLogins24h  int64                `json:"failedLogins24h"`
-	FailedLogins7d   int64                `json:"failedLogins7d"`
-	SuccessLogins24h int64                `json:"successLogins24h"`
-	UnusualLogins7d  []domain.LoginEvent  `json:"unusualLogins7d"`
-	TopFailingIPs    []IPCount            `json:"topFailingIps24h"`
-	LockedAccounts   []LockedAccount      `json:"lockedAccounts"`
-	ActiveSessions   int64                `json:"activeSessions"`
-	RecentLogins     []domain.LoginEvent  `json:"recentLogins"`
-	AccessChanges    []domain.AuditLog    `json:"accessChanges7d"`
+	FailedLogins24h  int64               `json:"failedLogins24h"`
+	FailedLogins7d   int64               `json:"failedLogins7d"`
+	SuccessLogins24h int64               `json:"successLogins24h"`
+	UnusualLogins7d  []domain.LoginEvent `json:"unusualLogins7d"`
+	TopFailingIPs    []IPCount           `json:"topFailingIps24h"`
+	LockedAccounts   []LockedAccount     `json:"lockedAccounts"`
+	ActiveSessions   int64               `json:"activeSessions"`
+	RecentLogins     []domain.LoginEvent `json:"recentLogins"`
+	AccessChanges    []domain.AuditLog   `json:"accessChanges7d"`
 }
 
 // accessActions are the audit actions that count as permission/role changes.

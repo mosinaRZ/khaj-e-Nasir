@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 
+	"khajenasir-man/internal/platform/apperr"
 	"khajenasir-man/internal/platform/httpx"
 )
 
@@ -59,6 +60,9 @@ func (h *Handler) impersonate(w http.ResponseWriter, r *http.Request) error {
 	p, err := principal(r)
 	if err != nil {
 		return err
+	}
+	if p.ImpersonatorID != "" {
+		return apperr.Forbidden("an impersonation session cannot start another impersonation").WithCode("impersonation_chain")
 	}
 	tp, err := h.svc.Impersonate(r.Context(), p.UserID, r.PathValue("userId"))
 	if err != nil {

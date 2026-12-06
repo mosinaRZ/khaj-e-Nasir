@@ -10,6 +10,9 @@ import (
 	"khajenasir-man/internal/platform/apperr"
 )
 
+// insertChunk is the number of outbox rows written per InsertMany call.
+const insertChunk = 1000
+
 // BulkInput describes a bulk send to users and/or whole courses.
 type BulkInput struct {
 	Title            string   `json:"title"`
@@ -79,18 +82,35 @@ func (s *Service) CreateBatch(ctx context.Context, by string, in BulkInput) (*Ba
 	}
 	b := &domain.SMSBatch{Title: in.Title, Category: in.Category, Body: in.Body, RecipientCount: len(phones), Status: batchStatus}
 	b.CreatedBy = by
-	if err := s.batches.Insert(ctx, b); err != nil {
+	// The batch and all of its messages are written in one transaction: a
+	// failure half way must not leave a batch with only some of its recipients
+	// (or, worse, queued messages that belong to no batch).
+	err = s.client.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.batches.Insert(ctx, b); err != nil {
+			return err
+		}
+		for start := 0; start < len(phones); start += insertChunk {
+			end := start + insertChunk
+			if end > len(phones) {
+				end = len(phones)
+			}
+			rows := make([]*domain.SMSOutbox, 0, end-start)
+			for _, p := range phones[start:end] {
+				row, err := s.build(ctx, Request{To: p, Body: in.Body, Category: in.Category}, status)
+				if err != nil {
+					return err
+				}
+				row.BatchID = b.ID
+				rows = append(rows, row)
+			}
+			if err := s.outbox.InsertMany(ctx, rows); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
-	}
-	for _, p := range phones {
-		row, err := s.build(ctx, Request{To: p, Body: in.Body, Category: in.Category}, status)
-		if err != nil {
-			return nil, err
-		}
-		row.BatchID = b.ID
-		if err := s.outbox.Insert(ctx, row); err != nil {
-			return nil, err
-		}
 	}
 	res.Batch = b
 	return res, nil
@@ -107,23 +127,30 @@ func (s *Service) dropOptedOut(ctx context.Context, phones []string) []string {
 	return out
 }
 
-// DecideBatch approves (queues) or rejects (cancels) a pending batch.
+// DecideBatch approves (queues) or rejects (cancels) a pending batch. The
+// batch status flips first and conditionally, so concurrent decisions cannot
+// both succeed, and the messages follow in the same transaction.
 func (s *Service) DecideBatch(ctx context.Context, id, by string, approve bool) (*domain.SMSBatch, error) {
-	b, err := s.batches.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if b.Status != domain.BatchPending {
-		return nil, apperr.Conflict("the batch has already been decided")
-	}
 	newBatch, newRow := domain.BatchRejected, domain.SMSCancelled
 	if approve {
 		newBatch, newRow = domain.BatchApproved, domain.SMSQueued
 	}
-	if _, err := s.outbox.Raw(ctx, bson.M{"batchId": id, "status": domain.SMSHeld}, bson.M{"$set": bson.M{"status": newRow}}, true); err != nil {
-		return nil, err
-	}
-	if err := s.batches.Update(ctx, id, bson.M{"status": newBatch, "decidedBy": by}); err != nil {
+	err := s.client.WithTx(ctx, func(ctx context.Context) error {
+		n, err := s.batches.Raw(ctx, bson.M{"_id": id, "status": domain.BatchPending},
+			bson.M{"$set": bson.M{"status": newBatch, "decidedBy": by}}, false)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := s.batches.Get(ctx, id); err != nil {
+				return err
+			}
+			return apperr.Conflict("the batch has already been decided")
+		}
+		_, err = s.outbox.Raw(ctx, bson.M{"batchId": id, "status": domain.SMSHeld}, bson.M{"$set": bson.M{"status": newRow}}, true)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.batches.Get(ctx, id)

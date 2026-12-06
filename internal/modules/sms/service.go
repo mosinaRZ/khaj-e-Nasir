@@ -29,6 +29,7 @@ type CourseMembers interface {
 
 // Service queues SMS messages and manages templates and batches.
 type Service struct {
+	client    *mongox.Client
 	outbox    *mongox.Store[domain.SMSOutbox]
 	templates *mongox.Store[domain.SMSTemplate]
 	batches   *mongox.Store[domain.SMSBatch]
@@ -53,6 +54,7 @@ type Request struct {
 // NewService creates the SMS service.
 func NewService(c *mongox.Client, p Provider, st SettingsReader, dir Directory, log *slog.Logger) *Service {
 	return &Service{
+		client:    c,
 		outbox:    mongox.NewStore[domain.SMSOutbox](c.DB, domain.ColSMSOutbox),
 		templates: mongox.NewStore[domain.SMSTemplate](c.DB, domain.ColSMSTemplates),
 		batches:   mongox.NewStore[domain.SMSBatch](c.DB, domain.ColSMSBatches),

@@ -10,6 +10,7 @@ import (
 	"khajenasir-man/internal/modules/sms"
 	"khajenasir-man/internal/pkg/jalali"
 	"khajenasir-man/internal/pkg/persian"
+	"khajenasir-man/internal/platform/logx"
 )
 
 // notifyMembers informs students and guardians of a suspended/cancelled
@@ -37,8 +38,8 @@ func (s *Service) notifyMembers(ctx context.Context, sess *domain.Session, statu
 	}
 	date := persian.Digits(jalali.FromTime(sess.StartsAt).String())
 	title := fmt.Sprintf("جلسه %s دوره %s %s شد", persian.Digits(fmt.Sprint(sess.Number)), course.Name, word)
-	_ = s.deps.Notifier.Notify(ctx, recipients, notifications.Notice{Type: "session." + status, Title: title, Body: reason,
-		Data: map[string]any{"sessionId": sess.ID, "courseId": sess.CourseID}})
+	logx.IfErr(s.deps.Notifier.Notify(ctx, recipients, notifications.Notice{Type: "session." + status, Title: title, Body: reason,
+		Data: map[string]any{"sessionId": sess.ID, "courseId": sess.CourseID}}), "session notification failed")
 	if !notify {
 		return
 	}

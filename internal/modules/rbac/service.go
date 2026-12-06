@@ -75,7 +75,7 @@ func (s *Service) SetMembership(m Membership) { s.member = m }
 
 // EnsureIndexes creates the collection indexes.
 func (s *Service) EnsureIndexes(ctx context.Context) error {
-	if err := mongox.EnsureIndexes(ctx, s.roles.Col(), mongox.Unique("key")); err != nil {
+	if err := mongox.EnsureIndexes(ctx, s.roles.Col(), mongox.UniqueLive("key")); err != nil {
 		return err
 	}
 	if err := mongox.EnsureIndexes(ctx, s.assigns.Col(), mongox.Idx("userId"), mongox.Idx("roleKey")); err != nil {

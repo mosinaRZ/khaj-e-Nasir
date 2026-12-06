@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -39,8 +40,10 @@ const platformImpersonation = "impersonation"
 // createSession stores a new device session and returns its token pair.
 func (s *Service) createSession(ctx context.Context, u *domain.User, dev DeviceInfo) (*TokenPair, error) {
 	meta := authctx.MetaFrom(ctx)
+	now := timex.Now()
 	sess := &domain.AuthSession{UserID: u.ID, DeviceName: clip(dev.Name, 80), Platform: clip(strings.ToLower(dev.Platform), 20),
-		AppVersion: clip(dev.AppVersion, 20), IP: meta.IP, UserAgent: clip(meta.UserAgent, 200), LastSeenAt: timex.Now()}
+		AppVersion: clip(dev.AppVersion, 20), IP: meta.IP, UserAgent: clip(meta.UserAgent, 200), LastSeenAt: now,
+		RefreshExpiresAt: s.refreshExpiry(now)}
 	sess.ID = newSessionID()
 	refresh, hash := newRefresh(sess.ID)
 	sess.RefreshHash = hash
@@ -63,8 +66,36 @@ func clip(v string, n int) string {
 	return v
 }
 
+// refreshExpiry returns the moment a refresh token issued at now stops being valid.
+func (s *Service) refreshExpiry(now time.Time) time.Time {
+	ttl := s.opts.RefreshTTL
+	if ttl <= 0 {
+		ttl = defaultRefreshTTL
+	}
+	return now.Add(ttl)
+}
+
+// refreshExpired reports whether a session's refresh token is past its
+// lifetime. Sessions created before the expiry was recorded fall back to their
+// last activity (or creation time) plus the TTL.
+func refreshExpired(sess *domain.AuthSession, ttl time.Duration, now time.Time) bool {
+	if ttl <= 0 {
+		ttl = defaultRefreshTTL
+	}
+	exp := sess.RefreshExpiresAt
+	if exp.IsZero() {
+		base := sess.LastSeenAt
+		if base.IsZero() {
+			base = sess.CreatedAt
+		}
+		exp = base.Add(ttl)
+	}
+	return !now.Before(exp)
+}
+
 // Refresh rotates the refresh token and issues a new access token. A reused
-// (already rotated) refresh token revokes the whole session.
+// (already rotated) refresh token revokes the whole session, and a token past
+// the configured refresh TTL is rejected and ends its session.
 func (s *Service) Refresh(ctx context.Context, token string) (*TokenPair, error) {
 	bad := apperr.Unauthorized("invalid refresh token")
 	sid, secret, ok := splitRefresh(token)
@@ -81,19 +112,31 @@ func (s *Service) Refresh(ctx context.Context, token string) (*TokenPair, error)
 	hash := hashSecret(secret)
 	switch {
 	case hash == sess.PrevRefreshHash && sess.PrevRefreshHash != "":
-		_ = s.revokeSession(ctx, sess.UserID, sid, "refresh_reuse")
+		s.revokeQuietly(ctx, sess.UserID, sid, "refresh_reuse")
 		return nil, bad
 	case hash != sess.RefreshHash:
+		return nil, bad
+	}
+	now := timex.Now()
+	if refreshExpired(sess, s.opts.RefreshTTL, now) {
+		s.revokeQuietly(ctx, sess.UserID, sid, "refresh_expired")
 		return nil, bad
 	}
 	u, err := s.users.Get(ctx, sess.UserID)
 	if err != nil || u.Status != domain.UserActive {
 		return nil, bad
 	}
+	// The rotation is conditional on the hash that was just verified: if two
+	// requests present the same token at once only one of them wins.
 	newTok, newHash := newRefresh(sid)
-	err = s.sessions.Update(ctx, sid, bson.M{"refreshHash": newHash, "prevRefreshHash": sess.RefreshHash, "lastSeenAt": timex.Now()})
+	n, err := s.sessions.Raw(ctx, bson.M{"_id": sid, "refreshHash": sess.RefreshHash, "revokedAt": nil},
+		bson.M{"$set": bson.M{"refreshHash": newHash, "prevRefreshHash": sess.RefreshHash,
+			"refreshExpiresAt": s.refreshExpiry(now), "lastSeenAt": now}}, false)
 	if err != nil {
 		return nil, err
+	}
+	if n == 0 {
+		return nil, bad
 	}
 	access, err := s.signAccess(u.ID, sid, "", s.opts.AccessTTL)
 	if err != nil {
@@ -154,6 +197,14 @@ func (s *Service) revokeSession(ctx context.Context, userID, sessionID, reason s
 		return apperr.NotFound("device")
 	}
 	return nil
+}
+
+// revokeQuietly revokes a session on a path that already fails the request; a
+// failure to revoke is logged because the caller cannot act on it.
+func (s *Service) revokeQuietly(ctx context.Context, userID, sessionID, reason string) {
+	if err := s.revokeSession(ctx, userID, sessionID, reason); err != nil && !apperr.Is(err, "not_found") {
+		slog.Warn("auth: could not revoke session", "session", sessionID, "reason", reason, "err", err)
+	}
 }
 
 // RevokeAll revokes every session of a user except exceptID (may be empty).

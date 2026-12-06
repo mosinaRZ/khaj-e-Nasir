@@ -79,13 +79,13 @@ type CourseProgress struct {
 
 // StudentReport is the detailed academic report of a student.
 type StudentReport struct {
-	StudentID     string                 `json:"studentId"`
-	Name          string                 `json:"name"`
-	Courses       []CourseProgress       `json:"courses"`
-	Attendance    *attendance.Stats      `json:"attendance"`
-	GradesAverage float64                `json:"gradesAverage"`
-	Score         *scoring.Summary       `json:"score"`
-	TermScore     *scoring.Summary       `json:"termScore"`
+	StudentID     string                  `json:"studentId"`
+	Name          string                  `json:"name"`
+	Courses       []CourseProgress        `json:"courses"`
+	Attendance    *attendance.Stats       `json:"attendance"`
+	GradesAverage float64                 `json:"gradesAverage"`
+	Score         *scoring.Summary        `json:"score"`
+	TermScore     *scoring.Summary        `json:"termScore"`
 	Finance       *finance.StudentSummary `json:"finance,omitempty"`
 }
 

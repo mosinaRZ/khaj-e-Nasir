@@ -17,6 +17,9 @@ var photoExt = map[string]string{"image/jpeg": ".jpg", "image/png": ".png", "ima
 // uploadPhoto stores a profile photo (multipart field "photo", max 2 MiB).
 func (h *Handler) uploadPhoto(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
+	if err := h.requireManage(r, id); err != nil {
+		return err
+	}
 	if _, err := h.svc.Get(r.Context(), id); err != nil {
 		return err
 	}

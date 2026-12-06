@@ -33,6 +33,18 @@ type Authorizer interface {
 	Can(ctx context.Context, userID, perm string, t Target) (bool, error)
 }
 
+// Hierarchy decides whether one user may administer or act as another. It
+// closes the privilege-escalation gap that a plain permission check leaves:
+// holding users.update must not allow changing the account of someone who is
+// more privileged than you.
+type Hierarchy interface {
+	// CanManageUser returns a Forbidden error unless actorID may modify,
+	// (de)activate or otherwise administer the account targetID.
+	CanManageUser(ctx context.Context, actorID, targetID string) error
+	// CanImpersonate returns a Forbidden error unless actorID may act as targetID.
+	CanImpersonate(ctx context.Context, actorID, targetID string) error
+}
+
 // RequestMeta describes the transport-level context of a request.
 type RequestMeta struct {
 	RequestID  string

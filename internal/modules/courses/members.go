@@ -13,9 +13,9 @@ import (
 
 // MemberResult reports the outcome of adding students to a course.
 type MemberResult struct {
-	Added     []string                `json:"added"`
-	Skipped   []string                `json:"skipped"`
-	Conflicts []scheduling.Conflict   `json:"conflicts,omitempty"`
+	Added     []string              `json:"added"`
+	Skipped   []string              `json:"skipped"`
+	Conflicts []scheduling.Conflict `json:"conflicts,omitempty"`
 }
 
 // CheckMembers previews student schedule conflicts for adding students.

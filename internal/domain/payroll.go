@@ -16,27 +16,27 @@ const (
 
 // Payroll outcome keys used in StaffContract.Percents.
 const (
-	OutcomeHeld            = "held"
-	OutcomeSuspended       = "suspended"
-	OutcomeCancelled       = "cancelled"
-	OutcomeNotHeldTeacher  = "not_held_teacher"
+	OutcomeHeld             = "held"
+	OutcomeSuspended        = "suspended"
+	OutcomeCancelled        = "cancelled"
+	OutcomeNotHeldTeacher   = "not_held_teacher"
 	OutcomeNotHeldInstitute = "not_held_institute"
-	OutcomeMakeupHeld      = "makeup_held"
+	OutcomeMakeupHeld       = "makeup_held"
 )
 
 // StaffContract defines how a staff member is paid (amounts in rials).
 type StaffContract struct {
-	mongox.Base        `bson:",inline"`
-	StaffID            string         `bson:"staffId" json:"staffId"`
-	Type               string         `bson:"type" json:"type"`
-	MonthlyBase        int64          `bson:"monthlyBase" json:"monthlyBase"`
-	HourlyRate         int64          `bson:"hourlyRate" json:"hourlyRate"`
-	PerSessionRate     int64          `bson:"perSessionRate" json:"perSessionRate"`
-	Percents           map[string]int `bson:"percents" json:"percents"`
-	NotHeldDeduction   int64          `bson:"notHeldDeduction" json:"notHeldDeduction"`
-	ValidFrom          time.Time      `bson:"validFrom" json:"validFrom"`
-	ValidTo            *time.Time     `bson:"validTo,omitempty" json:"validTo,omitempty"`
-	Active             bool           `bson:"active" json:"active"`
+	mongox.Base      `bson:",inline"`
+	StaffID          string         `bson:"staffId" json:"staffId"`
+	Type             string         `bson:"type" json:"type"`
+	MonthlyBase      int64          `bson:"monthlyBase" json:"monthlyBase"`
+	HourlyRate       int64          `bson:"hourlyRate" json:"hourlyRate"`
+	PerSessionRate   int64          `bson:"perSessionRate" json:"perSessionRate"`
+	Percents         map[string]int `bson:"percents" json:"percents"`
+	NotHeldDeduction int64          `bson:"notHeldDeduction" json:"notHeldDeduction"`
+	ValidFrom        time.Time      `bson:"validFrom" json:"validFrom"`
+	ValidTo          *time.Time     `bson:"validTo,omitempty" json:"validTo,omitempty"`
+	Active           bool           `bson:"active" json:"active"`
 }
 
 // DefaultPercents returns the agreed default payment percentages.

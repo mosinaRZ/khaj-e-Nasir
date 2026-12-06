@@ -64,80 +64,45 @@ func (s *Service) lineOf(ctx context.Context, runID, lineID string) (*domain.Pay
 
 // Decide applies the head's approve / reject / edit decision. Editing never
 // overwrites the proposal: it adds an adjustment line with the difference.
+//
+// The whole decision runs in one transaction that first touches the run, so a
+// failure leaves no half-applied decision and concurrent decisions on the same
+// run are serialized. Every targeted line is checked before any is changed.
 func (s *Service) Decide(ctx context.Context, runID string, in DecideInput, by string) (*RunView, error) {
-	if _, err := s.mustOpen(ctx, runID, domain.RunDraft, domain.RunInReview); err != nil {
-		return nil, err
-	}
-	targets, err := s.targetLines(ctx, runID, in)
-	if err != nil {
-		return nil, err
-	}
 	note := strings.TrimSpace(in.Note)
 	switch in.Action {
-	case "approve":
-		err = s.setDecision(ctx, targets, domain.DecApproved, note, by)
+	case "approve", "edit":
 	case "reject":
 		if note == "" {
 			return nil, apperr.Validation("a note is required when rejecting lines")
 		}
-		err = s.setDecision(ctx, targets, domain.DecRejected, note, by)
-	case "edit":
-		err = s.editLine(ctx, runID, targets, in.NewAmount, note, by)
 	default:
 		return nil, apperr.Validation("action must be approve, reject or edit")
 	}
+	err := s.client.WithTx(ctx, func(ctx context.Context) error {
+		if _, err := s.mustOpen(ctx, runID, domain.RunDraft, domain.RunInReview); err != nil {
+			return err
+		}
+		if err := s.runs.Update(ctx, runID, bson.M{}); err != nil {
+			return err
+		}
+		targets, err := s.targetLines(ctx, runID, in)
+		if err != nil {
+			return err
+		}
+		switch in.Action {
+		case "approve":
+			return s.setDecision(ctx, targets, domain.DecApproved, note, by)
+		case "reject":
+			return s.setDecision(ctx, targets, domain.DecRejected, note, by)
+		default:
+			return s.editLine(ctx, runID, targets, in.NewAmount, note, by)
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
 	return s.View(ctx, runID)
-}
-
-// targetLines resolves the lines a decision applies to (all pending when none given).
-func (s *Service) targetLines(ctx context.Context, runID string, in DecideInput) ([]domain.PayrollLine, error) {
-	q := bson.M{"runId": runID}
-	if len(in.LineIDs) > 0 {
-		q["_id"] = bson.M{"$in": in.LineIDs}
-	} else {
-		q["decision"] = domain.DecPending
-	}
-	list, err := s.lines.Find(ctx, q, mongox.FindOpts{})
-	if err != nil {
-		return nil, err
-	}
-	if len(list) == 0 {
-		return nil, apperr.NotFound("lines")
-	}
-	return list, nil
-}
-
-// setDecision records a decision on lines.
-func (s *Service) setDecision(ctx context.Context, lines []domain.PayrollLine, decision, note, by string) error {
-	for _, l := range lines {
-		set := bson.M{"decision": decision, "decidedBy": by, "decisionNote": note, "needsReview": false}
-		if err := s.lines.Update(ctx, l.ID, set); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// editLine changes one line's effective amount via an adjustment line.
-func (s *Service) editLine(ctx context.Context, runID string, lines []domain.PayrollLine, newAmount *int64, note, by string) error {
-	if len(lines) != 1 || newAmount == nil || note == "" {
-		return apperr.Validation("edit needs exactly one line, newAmount and a note")
-	}
-	orig := lines[0]
-	if orig.Decision == domain.DecRejected || orig.AdjustsLineID != "" {
-		return apperr.Conflict("this line cannot be edited")
-	}
-	adj := &domain.PayrollLine{RunID: runID, StaffID: orig.StaffID, Kind: domain.LineAdjustment, SessionID: orig.SessionID,
-		Amount: *newAmount - orig.Amount, Percent: 100, Reason: "head edit: " + note, AdjustsLineID: orig.ID,
-		Decision: domain.DecApproved, DecidedBy: by, DecisionNote: note}
-	adj.CreatedBy = by
-	if err := s.lines.Insert(ctx, adj); err != nil {
-		return err
-	}
-	return s.lines.Update(ctx, orig.ID, bson.M{"decision": domain.DecEdited, "decidedBy": by, "decisionNote": note, "needsReview": false})
 }
 
 // RejectRun returns the whole run to draft with an explanation.
@@ -194,6 +159,9 @@ func (s *Service) AddAdjustment(ctx context.Context, runID string, in AdjustInpu
 	}
 	if in.Amount <= 0 || strings.TrimSpace(in.Reason) == "" || (in.Kind != "bonus" && in.Kind != "deduction") {
 		return nil, apperr.Validation("kind (bonus|deduction), a positive amount and a reason are required")
+	}
+	if in.Amount > maxLineAmount {
+		return nil, apperr.Validation("amount is out of range")
 	}
 	if _, err := s.dir.Get(ctx, in.StaffID); err != nil {
 		return nil, err

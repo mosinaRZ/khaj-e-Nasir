@@ -10,6 +10,7 @@ import (
 	"khajenasir-man/internal/modules/notifications"
 	"khajenasir-man/internal/platform/apperr"
 	"khajenasir-man/internal/platform/events"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -18,15 +19,15 @@ const defaultMaxScore = 20.0
 
 // GradeInput is one grade submitted by a teacher.
 type GradeInput struct {
-	StudentID    string   `json:"studentId"`
-	Title        string   `json:"title"`
-	Score        float64  `json:"score"`
-	MaxScore     float64  `json:"maxScore"`
-	Kind         string   `json:"kind"`
-	AssignmentID string   `json:"assignmentId"`
-	ExamID       string   `json:"examId"`
-	Delivered    *bool    `json:"delivered"`
-	Note         string   `json:"note"`
+	StudentID    string  `json:"studentId"`
+	Title        string  `json:"title"`
+	Score        float64 `json:"score"`
+	MaxScore     float64 `json:"maxScore"`
+	Kind         string  `json:"kind"`
+	AssignmentID string  `json:"assignmentId"`
+	ExamID       string  `json:"examId"`
+	Delivered    *bool   `json:"delivered"`
+	Note         string  `json:"note"`
 }
 
 // RecordGrades stores grades for students of a course. An entry linked to an
@@ -107,8 +108,8 @@ func (s *Service) existing(ctx context.Context, courseID string, g GradeInput) (
 func (s *Service) afterGrade(ctx context.Context, e *domain.GradeEntry, by string) {
 	s.deps.Bus.Publish(ctx, events.TopicGradeRecorded, events.GradeRecorded{GradeID: e.ID, CourseID: e.CourseID,
 		StudentID: e.StudentID, Kind: e.Kind, AssignmentID: e.AssignmentID, Delivered: e.Delivered, Actor: by})
-	_ = s.deps.Notifier.Notify(ctx, s.recipients(ctx, []string{e.StudentID}), notifications.Notice{Type: "grade.recorded",
-		Title: "نمره ثبت شد: " + e.Title, Data: map[string]any{"gradeId": e.ID, "courseId": e.CourseID, "studentId": e.StudentID}})
+	logx.IfErr(s.deps.Notifier.Notify(ctx, s.recipients(ctx, []string{e.StudentID}), notifications.Notice{Type: "grade.recorded",
+		Title: "نمره ثبت شد: " + e.Title, Data: map[string]any{"gradeId": e.ID, "courseId": e.CourseID, "studentId": e.StudentID}}), "grade notification failed")
 }
 
 // GetGrade returns one grade entry.

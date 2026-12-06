@@ -35,20 +35,23 @@ const (
 	OTPDeviceReplace = "device_replace"
 )
 
-// AuthSession is one logged-in device of a user.
+// AuthSession is one logged-in device of a user. RefreshExpiresAt is when the
+// current refresh token stops being accepted; every rotation moves it forward
+// by the configured refresh TTL.
 type AuthSession struct {
-	mongox.Base     `bson:",inline"`
-	UserID          string     `bson:"userId" json:"userId"`
-	DeviceName      string     `bson:"deviceName" json:"deviceName"`
-	Platform        string     `bson:"platform" json:"platform"`
-	AppVersion      string     `bson:"appVersion,omitempty" json:"appVersion,omitempty"`
-	IP              string     `bson:"ip,omitempty" json:"ip,omitempty"`
-	UserAgent       string     `bson:"userAgent,omitempty" json:"userAgent,omitempty"`
-	RefreshHash     string     `bson:"refreshHash" json:"-"`
-	PrevRefreshHash string     `bson:"prevRefreshHash,omitempty" json:"-"`
-	LastSeenAt      time.Time  `bson:"lastSeenAt" json:"lastSeenAt"`
-	RevokedAt       *time.Time `bson:"revokedAt,omitempty" json:"revokedAt,omitempty"`
-	RevokedReason   string     `bson:"revokedReason,omitempty" json:"revokedReason,omitempty"`
+	mongox.Base      `bson:",inline"`
+	UserID           string     `bson:"userId" json:"userId"`
+	DeviceName       string     `bson:"deviceName" json:"deviceName"`
+	Platform         string     `bson:"platform" json:"platform"`
+	AppVersion       string     `bson:"appVersion,omitempty" json:"appVersion,omitempty"`
+	IP               string     `bson:"ip,omitempty" json:"ip,omitempty"`
+	UserAgent        string     `bson:"userAgent,omitempty" json:"userAgent,omitempty"`
+	RefreshHash      string     `bson:"refreshHash" json:"-"`
+	PrevRefreshHash  string     `bson:"prevRefreshHash,omitempty" json:"-"`
+	RefreshExpiresAt time.Time  `bson:"refreshExpiresAt,omitempty" json:"-"`
+	LastSeenAt       time.Time  `bson:"lastSeenAt" json:"lastSeenAt"`
+	RevokedAt        *time.Time `bson:"revokedAt,omitempty" json:"revokedAt,omitempty"`
+	RevokedReason    string     `bson:"revokedReason,omitempty" json:"revokedReason,omitempty"`
 }
 
 // LoginEvent records one login attempt for the security dashboard.

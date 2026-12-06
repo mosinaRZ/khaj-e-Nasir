@@ -10,6 +10,7 @@ import (
 	"khajenasir-man/internal/domain"
 	"khajenasir-man/internal/modules/notifications"
 	"khajenasir-man/internal/platform/apperr"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -41,8 +42,8 @@ func (s *Service) CreateAssignment(ctx context.Context, courseID string, in Assi
 		return nil, err
 	}
 	members, _ := s.deps.Courses.MemberIDs(ctx, courseID)
-	_ = s.deps.Notifier.Notify(ctx, s.recipients(ctx, members), notifications.Notice{Type: "assignment.new",
-		Title: "تکلیف جدید: " + a.Title, Body: c.Name, Data: map[string]any{"assignmentId": a.ID, "courseId": courseID}})
+	logx.IfErr(s.deps.Notifier.Notify(ctx, s.recipients(ctx, members), notifications.Notice{Type: "assignment.new",
+		Title: "تکلیف جدید: " + a.Title, Body: c.Name, Data: map[string]any{"assignmentId": a.ID, "courseId": courseID}}), "assignment notification failed")
 	return a, nil
 }
 

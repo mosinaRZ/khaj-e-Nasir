@@ -10,6 +10,7 @@ import (
 	"khajenasir-man/internal/modules/sms"
 	"khajenasir-man/internal/pkg/jalali"
 	"khajenasir-man/internal/pkg/persian"
+	"khajenasir-man/internal/platform/logx"
 )
 
 // notifyGuardians sends the automatic absence/lateness SMS to the student and
@@ -39,6 +40,6 @@ func (s *Service) notifyGuardians(ctx context.Context, sess *domain.Session, a *
 	if gs, err := s.deps.Guardians.GuardiansOf(ctx, a.StudentID); err == nil {
 		recipients = append(recipients, gs...)
 	}
-	_ = s.deps.Notifier.Notify(ctx, recipients, notifications.Notice{Type: "attendance." + a.Status, Title: title,
-		Body: names[a.StudentID] + " - " + course.Name, Data: map[string]any{"sessionId": sess.ID, "studentId": a.StudentID}})
+	logx.IfErr(s.deps.Notifier.Notify(ctx, recipients, notifications.Notice{Type: "attendance." + a.Status, Title: title,
+		Body: names[a.StudentID] + " - " + course.Name, Data: map[string]any{"sessionId": sess.ID, "studentId": a.StudentID}}), "attendance notification failed")
 }

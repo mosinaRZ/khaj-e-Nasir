@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"khajenasir-man/internal/domain"
@@ -54,7 +55,10 @@ func (s *Service) Join(ctx context.Context, sessionID, userID string, host bool)
 	}
 	names, _ := s.dir.DisplayNames(ctx, []string{userID})
 	room := roomName(sess.ID)
-	grant := livekit.Grant{Room: room, CanPublish: true, CanSubscribe: true, CanPublishData: true, RoomAdmin: host}
+	// Only the host may publish audio/video; students join as listeners and can
+	// use the data channel (chat). Giving every participant CanPublish would let
+	// any student take over the class.
+	grant := livekit.Grant{Room: room, CanPublish: host, CanSubscribe: true, CanPublishData: true, RoomAdmin: host}
 	token, err := s.lk.JoinToken(identityOf(userID), names[userID], grant, tokenTTL)
 	if err != nil {
 		return nil, err
@@ -81,7 +85,9 @@ func (s *Service) End(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
-	_ = s.lk.DeleteRoom(ctx, roomName(sessionID)) // the room may already be gone
+	if err := s.lk.DeleteRoom(ctx, roomName(sessionID)); err != nil {
+		slog.Debug("live: delete room (it may already be gone)", "session", sessionID, "err", err)
+	}
 	if sess.Status == domain.SessionInProgress {
 		_, err = s.sessions.Transition(ctx, sessionID, sessions.TransitionInput{To: domain.SessionHeld})
 	}

@@ -7,24 +7,40 @@ import (
 
 	"khajenasir-man/internal/domain"
 	"khajenasir-man/internal/modules/audit"
+	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/apperr"
 	"khajenasir-man/internal/platform/authctx"
 	"khajenasir-man/internal/platform/httpx"
 	"khajenasir-man/internal/platform/storage"
-	"khajenasir-man/internal/pkg/timex"
 )
 
 // Handler exposes user endpoints.
 type Handler struct {
 	svc   *Service
 	authz authctx.Authorizer
+	hier  authctx.Hierarchy
 	audit *audit.Service
 	files *storage.Local
 }
 
-// NewHandler creates the HTTP handler.
-func NewHandler(svc *Service, authz authctx.Authorizer, a *audit.Service, files *storage.Local) *Handler {
-	return &Handler{svc: svc, authz: authz, audit: a, files: files}
+// NewHandler creates the HTTP handler. hier decides which users the caller may
+// administer (it must not be nil; every mutation of another account goes
+// through it).
+func NewHandler(svc *Service, authz authctx.Authorizer, hier authctx.Hierarchy, a *audit.Service, files *storage.Local) *Handler {
+	return &Handler{svc: svc, authz: authz, hier: hier, audit: a, files: files}
+}
+
+// requireManage returns a Forbidden error unless the caller may administer the
+// target account. It fails closed when no hierarchy is configured.
+func (h *Handler) requireManage(r *http.Request, targetID string) error {
+	uid, err := httpx.UserID(r)
+	if err != nil {
+		return err
+	}
+	if h.hier == nil {
+		return apperr.Forbidden("account hierarchy is not configured")
+	}
+	return h.hier.CanManageUser(r.Context(), uid, targetID)
 }
 
 // Routes returns the module's routes.
@@ -97,7 +113,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h.audit.Record(r.Context(), "user.create", "user", u.ID, nil, ToView(*u, false))
+	h.audit.Record(r.Context(), "user.create", "user", u.ID, nil, ToAuditView(*u))
 	httpx.JSON(w, http.StatusCreated, ToView(*u, true))
 	return nil
 }
@@ -110,9 +126,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	uid, _ := httpx.UserID(r)
 	sensitive := httpx.Allowed(r.Context(), h.authz, domain.PermUsersViewSensitive, authctx.Org())
-	_ = uid
 	items := make([]View, 0, len(res.Items))
 	for _, u := range res.Items {
 		items = append(items, ToView(u, sensitive))
@@ -169,6 +183,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	id := r.PathValue("id")
+	if err := h.requireManage(r, id); err != nil {
+		return err
+	}
 	before, err := h.svc.Get(r.Context(), id)
 	if err != nil {
 		return err
@@ -177,7 +194,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h.audit.Record(r.Context(), "user.update", "user", id, ToView(*before, true), ToView(*after, true))
+	h.audit.Record(r.Context(), "user.update", "user", id, ToAuditView(*before), ToAuditView(*after))
 	httpx.JSON(w, http.StatusOK, ToView(*after, true))
 	return nil
 }
@@ -195,6 +212,12 @@ func (h *Handler) activate(w http.ResponseWriter, r *http.Request) error {
 // setStatus changes the account status and audits the change.
 func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request, st domain.UserStatus, action string) error {
 	id := r.PathValue("id")
+	if err := h.requireManage(r, id); err != nil {
+		return err
+	}
+	if uid, _ := httpx.UserID(r); st == domain.UserInactive && uid == id {
+		return apperr.Conflict("you cannot deactivate your own account")
+	}
 	if err := h.svc.SetStatus(r.Context(), id, st); err != nil {
 		return err
 	}

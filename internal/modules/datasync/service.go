@@ -10,6 +10,7 @@ import (
 	"khajenasir-man/internal/domain"
 	"khajenasir-man/internal/platform/apperr"
 	"khajenasir-man/internal/platform/authctx"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -118,7 +119,7 @@ func (s *Service) applyOne(ctx context.Context, p authctx.Principal, op PushOp) 
 	}
 	// Permanent outcomes are stored; transient server errors may be retried.
 	if res.Code != "internal" {
-		_ = s.ops.Insert(ctx, &opRecord{UserID: p.UserID, OpID: op.OpID, Status: res.Status, Code: res.Code, Error: res.Error})
+		logx.IfErr(s.ops.Insert(ctx, &opRecord{UserID: p.UserID, OpID: op.OpID, Status: res.Status, Code: res.Code, Error: res.Error}), "could not store the sync op result")
 	}
 	return res
 }

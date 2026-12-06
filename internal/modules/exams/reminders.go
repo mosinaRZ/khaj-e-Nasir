@@ -12,6 +12,7 @@ import (
 	"khajenasir-man/internal/pkg/jalali"
 	"khajenasir-man/internal/pkg/persian"
 	"khajenasir-man/internal/pkg/timex"
+	"khajenasir-man/internal/platform/logx"
 )
 
 // keyPrefix is the job-key prefix of all reminders of an exam.
@@ -62,9 +63,9 @@ func (s *Service) runReminder(ctx context.Context, job domain.ScheduledJob) erro
 	for _, ch := range rule.Channels {
 		switch ch {
 		case "app":
-			_ = s.deps.Notifier.Notify(ctx, s.audience(ctx, members, rule.Recipients), notifications.Notice{Type: "exam.reminder",
+			logx.IfErr(s.deps.Notifier.Notify(ctx, s.audience(ctx, members, rule.Recipients), notifications.Notice{Type: "exam.reminder",
 				Title: "یادآوری آزمون: " + e.Title, Body: course.Name + " - " + params["date"] + " " + params["time"],
-				Data: map[string]any{"examId": e.ID, "courseId": e.CourseID}})
+				Data: map[string]any{"examId": e.ID, "courseId": e.CourseID}}), "exam reminder notification failed")
 		case "sms":
 			key := fmt.Sprintf("exam:%s:%d:r%d", e.ID, e.StartsAt.Unix(), idx)
 			if err := s.sendSMS(ctx, members, rule.Recipients, sms.TplExamReminder, params, key); err != nil {

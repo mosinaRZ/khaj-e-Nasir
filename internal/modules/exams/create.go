@@ -13,6 +13,7 @@ import (
 	"khajenasir-man/internal/modules/settings"
 	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/apperr"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -26,14 +27,14 @@ const (
 
 // ExamInput is the payload to create an exam.
 type ExamInput struct {
-	Title           string                 `json:"title"`
-	StartsAt        time.Time              `json:"startsAt"`
-	DurationMinutes int                    `json:"durationMinutes"`
-	RoomID          string                 `json:"roomId"`
-	Topics          string                 `json:"topics"`
-	Notes           string                 `json:"notes"`
-	Reminders       []domain.ReminderRule  `json:"reminders"`
-	Force           bool                   `json:"force"`
+	Title           string                `json:"title"`
+	StartsAt        time.Time             `json:"startsAt"`
+	DurationMinutes int                   `json:"durationMinutes"`
+	RoomID          string                `json:"roomId"`
+	Topics          string                `json:"topics"`
+	Notes           string                `json:"notes"`
+	Reminders       []domain.ReminderRule `json:"reminders"`
+	Force           bool                  `json:"force"`
 }
 
 // CreateResult is returned when an exam is created.
@@ -92,8 +93,8 @@ func (s *Service) Create(ctx context.Context, courseID string, in ExamInput, by 
 		return nil, err
 	}
 	members, _ := s.deps.Courses.MemberIDs(ctx, courseID)
-	_ = s.deps.Notifier.Notify(ctx, s.withGuardians(ctx, members), notifications.Notice{Type: "exam.created",
-		Title: "آزمون جدید: " + e.Title, Body: course.Name, Data: map[string]any{"examId": e.ID, "courseId": courseID}})
+	logx.IfErr(s.deps.Notifier.Notify(ctx, s.withGuardians(ctx, members), notifications.Notice{Type: "exam.created",
+		Title: "آزمون جدید: " + e.Title, Body: course.Name, Data: map[string]any{"examId": e.ID, "courseId": courseID}}), "exam notification failed")
 	res.Exam = e
 	res.EstimatedSMS = s.estimateSMS(ctx, members, rules)
 	return res, nil

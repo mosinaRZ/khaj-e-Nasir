@@ -64,12 +64,12 @@ type StorageConfig struct {
 // Load reads and validates the configuration from the environment.
 func Load() (*Config, error) {
 	c := &Config{
-		Env:             env("APP_ENV", "development"),
+		Env:             env("APP_ENV", "production"),
 		HTTPAddr:        env("HTTP_ADDR", ":8080"),
 		PublicBaseURL:   env("PUBLIC_BASE_URL", "http://localhost:8080"),
-		CORSOrigins:     splitList(env("CORS_ORIGINS", "*")),
+		CORSOrigins:     splitList(env("CORS_ORIGINS", "")),
 		TrustProxy:      envBool("TRUST_PROXY", false),
-		ExposeDocs:      envBool("EXPOSE_DOCS", true),
+		ExposeDocs:      envBool("EXPOSE_DOCS", false),
 		MongoURI:        env("MONGO_URI", "mongodb://localhost:27017/?replicaSet=rs0"),
 		MongoDB:         env("MONGO_DB", "khajenasir"),
 		JWTSecret:       []byte(env("JWT_SECRET", "")),
@@ -105,13 +105,34 @@ func Load() (*Config, error) {
 // IsProd reports whether the app runs in production mode.
 func (c *Config) IsProd() bool { return c.Env == "production" }
 
-// validate rejects unsafe configurations (notably weak JWT secrets in production).
+// isDev reports whether the environment may use development conveniences
+// (built-in JWT secret, wildcard CORS). Anything that is not explicitly
+// "development" or "test" is treated as production, so a missing or mistyped
+// APP_ENV fails closed.
+func (c *Config) isDev() bool { return c.Env == "development" || c.Env == "test" }
+
+// validate rejects unsafe configurations. Outside an explicitly named
+// development environment a strong JWT secret is mandatory and wildcard CORS
+// is refused.
 func (c *Config) validate() error {
+	if !c.isDev() && !c.IsProd() {
+		return fmt.Errorf("unknown APP_ENV %q (use production, development or test)", c.Env)
+	}
 	if len(c.JWTSecret) < 32 {
-		if c.IsProd() {
-			return errors.New("JWT_SECRET must be at least 32 bytes in production")
+		if !c.isDev() {
+			return errors.New("JWT_SECRET must be at least 32 bytes (set APP_ENV=development only for local work)")
 		}
 		c.JWTSecret = []byte("dev-only-insecure-secret-change-me-0123456789")
+	}
+	if !c.isDev() && strings.HasPrefix(string(c.JWTSecret), "change-me") {
+		return errors.New("JWT_SECRET still has the placeholder value from .env.example; generate a random one (deploy/gen-secrets.sh)")
+	}
+	if !c.isDev() {
+		for _, o := range c.CORSOrigins {
+			if o == "*" {
+				return errors.New("CORS_ORIGINS must list explicit origins in production, not *")
+			}
+		}
 	}
 	if c.SMS.Provider != "log" && c.SMS.Provider != "arta" {
 		return fmt.Errorf("unknown SMS_PROVIDER %q", c.SMS.Provider)

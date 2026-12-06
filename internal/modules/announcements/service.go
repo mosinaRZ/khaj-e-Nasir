@@ -13,6 +13,7 @@ import (
 	"khajenasir-man/internal/modules/notifications"
 	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/apperr"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -104,8 +105,8 @@ func (s *Service) announce(ctx context.Context, a *domain.Announcement) {
 			ids = append(ids, c.TeacherIDs...)
 		}
 	}
-	_ = s.notif.Notify(ctx, ids, notifications.Notice{Type: "announcement", Title: a.Title, Body: a.Body,
-		Data: map[string]any{"announcementId": a.ID, "courseId": a.CourseID}})
+	logx.IfErr(s.notif.Notify(ctx, ids, notifications.Notice{Type: "announcement", Title: a.Title, Body: a.Body,
+		Data: map[string]any{"announcementId": a.ID, "courseId": a.CourseID}}), "announcement notification failed")
 }
 
 // Get returns one announcement.

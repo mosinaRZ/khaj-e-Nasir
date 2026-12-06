@@ -40,6 +40,7 @@ func buildCore(cfg *config.Config, log *slog.Logger, mc *mongox.Client) *Service
 		Secret: cfg.JWTSecret, AccessTTL: cfg.AccessTTL, RefreshTTL: cfg.RefreshTTL,
 		ImpersonateTTL: cfg.ImpersonateTTL, OTPTTL: cfg.OTPTTL, OTPMaxAttempts: cfg.OTPMaxAttempts,
 	})
+	s.Auth.SetHierarchy(s.RBAC)
 	s.Auth.Subscribe(s.Bus)
 	s.Checker = scheduling.NewChecker(mc)
 	return s

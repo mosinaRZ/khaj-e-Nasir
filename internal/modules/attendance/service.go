@@ -65,6 +65,7 @@ type Deps struct {
 
 // Service implements attendance business logic.
 type Service struct {
+	client  *mongox.Client
 	records *mongox.Store[domain.Attendance]
 	notices *mongox.Store[domain.AbsenceNotice]
 	deps    Deps
@@ -73,6 +74,7 @@ type Service struct {
 // NewService creates the attendance service.
 func NewService(c *mongox.Client, d Deps) *Service {
 	return &Service{
+		client:  c,
 		records: mongox.NewStore[domain.Attendance](c.DB, domain.ColAttendance),
 		notices: mongox.NewStore[domain.AbsenceNotice](c.DB, domain.ColAbsenceNotices),
 		deps:    d,
@@ -85,7 +87,7 @@ func (s *Service) EnsureIndexes(ctx context.Context) error {
 		mongox.Idx("courseId", "studentId"), mongox.Idx("studentId", "-recordedAt")); err != nil {
 		return err
 	}
-	return mongox.EnsureIndexes(ctx, s.notices.Col(), mongox.Unique("sessionId", "studentId"), mongox.Idx("studentId"))
+	return mongox.EnsureIndexes(ctx, s.notices.Col(), mongox.UniqueLive("sessionId", "studentId"), mongox.Idx("studentId"))
 }
 
 // StatusFor derives the attendance status from the absent flag and the delay:

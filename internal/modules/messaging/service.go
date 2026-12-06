@@ -14,6 +14,7 @@ import (
 	"khajenasir-man/internal/modules/notifications"
 	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/apperr"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -178,6 +179,6 @@ func (s *Service) deliver(ctx context.Context, conv *domain.Conversation, m *dom
 	if len(preview) > 80 {
 		preview = preview[:80]
 	}
-	_ = s.notif.Notify(ctx, []string{other}, notifications.Notice{Type: "message", Title: "پیام جدید از " + names[m.SenderID],
-		Body: string(preview), Data: map[string]any{"conversationId": conv.ID}})
+	logx.IfErr(s.notif.Notify(ctx, []string{other}, notifications.Notice{Type: "message", Title: "پیام جدید از " + names[m.SenderID],
+		Body: string(preview), Data: map[string]any{"conversationId": conv.ID}}), "message notification failed")
 }

@@ -17,11 +17,25 @@ const maxAttempts = 5
 // backoff is the wait before retry number n (1-based).
 var backoff = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour}
 
+// stuckAfter is how long a message may stay in "sending" before it is assumed
+// to have been orphaned by a crash between the claim and the provider call.
+const stuckAfter = 5 * time.Minute
+
+// recoverEvery is how often the worker looks for orphaned messages.
+const recoverEvery = time.Minute
+
 // Run delivers queued messages until ctx is cancelled (~10 messages/second).
+// Messages orphaned in "sending" (the process died after claiming them) are
+// put back in the queue, or failed when they are out of attempts.
 func (s *Service) Run(ctx context.Context) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
+	var lastRecover time.Time
 	for {
+		if time.Since(lastRecover) >= recoverEvery {
+			s.recoverStuck(ctx)
+			lastRecover = time.Now()
+		}
 		for s.deliverOne(ctx) {
 			select {
 			case <-ctx.Done():
@@ -34,6 +48,34 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// recoverStuck repairs rows that are still "sending" long after they were
+// claimed. A row with attempts left goes back to the queue (delivery is
+// at-least-once: if the provider had accepted the message just before the
+// crash, the recipient may receive it twice); a row without attempts left is
+// marked failed so it shows up in the admin outbox instead of vanishing.
+func (s *Service) recoverStuck(ctx context.Context) {
+	now := timex.Now()
+	stale := bson.M{"status": domain.SMSSending, "updatedAt": bson.M{"$lt": now.Add(-stuckAfter)}}
+	exhausted := bson.M{"status": domain.SMSSending, "updatedAt": bson.M{"$lt": now.Add(-stuckAfter)}, "attempts": bson.M{"$gte": maxAttempts}}
+	res, err := s.outbox.Col().UpdateMany(ctx, exhausted, bson.M{
+		"$set": bson.M{"status": domain.SMSFailed, "error": "delivery interrupted: the process stopped while sending", "updatedAt": now},
+		"$inc": bson.M{"version": 1}})
+	if err != nil {
+		s.log.Error("sms: failing exhausted stuck rows failed", "err", err)
+	} else if res.ModifiedCount > 0 {
+		s.log.Warn("sms: stuck messages marked failed", "count", res.ModifiedCount)
+	}
+	stale["attempts"] = bson.M{"$lt": maxAttempts}
+	res, err = s.outbox.Col().UpdateMany(ctx, stale, bson.M{
+		"$set": bson.M{"status": domain.SMSQueued, "nextAttemptAt": now, "error": "re-queued after an interrupted delivery", "updatedAt": now},
+		"$inc": bson.M{"version": 1}})
+	if err != nil {
+		s.log.Error("sms: re-queueing stuck rows failed", "err", err)
+	} else if res.ModifiedCount > 0 {
+		s.log.Warn("sms: stuck messages re-queued", "count", res.ModifiedCount)
 	}
 }
 

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -17,6 +18,18 @@ import (
 
 // validCacheTTL is how long a verified session is trusted without a DB lookup.
 const validCacheTTL = 10 * time.Second
+
+// validCachePruneAt is the cache size above which expired entries are removed.
+const validCachePruneAt = 1024
+
+// pruneValid deletes cache entries whose trust period has ended.
+func pruneValid(m map[string]validEntry, now time.Time) {
+	for id, e := range m {
+		if !now.Before(e.until) {
+			delete(m, id)
+		}
+	}
+}
 
 // TokenPair is returned by every successful login or refresh.
 type TokenPair struct {
@@ -91,11 +104,17 @@ func (s *Service) checkSession(ctx context.Context, uid, sid string) error {
 	if err != nil || u.Status != domain.UserActive {
 		return apperr.Unauthorized("account is not active")
 	}
+	now := time.Now()
 	s.mu.Lock()
-	s.valid[sid] = validEntry{userID: uid, until: time.Now().Add(validCacheTTL)}
+	s.valid[sid] = validEntry{userID: uid, until: now.Add(validCacheTTL)}
+	if len(s.valid) > validCachePruneAt {
+		pruneValid(s.valid, now)
+	}
 	s.mu.Unlock()
 	if time.Since(sess.LastSeenAt) > time.Minute {
-		_, _ = s.sessions.Raw(ctx, bson.M{"_id": sid}, bson.M{"$set": bson.M{"lastSeenAt": timex.Now()}}, false)
+		if _, err := s.sessions.Raw(ctx, bson.M{"_id": sid}, bson.M{"$set": bson.M{"lastSeenAt": timex.Now()}}, false); err != nil {
+			slog.Warn("auth: could not touch session", "session", sid, "err", err)
+		}
 	}
 	return nil
 }

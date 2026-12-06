@@ -11,10 +11,10 @@ import (
 
 // RosterRow is one course member with their attendance (nil if not recorded).
 type RosterRow struct {
-	StudentID  string              `json:"studentId"`
-	Name       string              `json:"name"`
-	Attendance *domain.Attendance  `json:"attendance"`
-	Notice     bool                `json:"absenceNotice"`
+	StudentID  string             `json:"studentId"`
+	Name       string             `json:"name"`
+	Attendance *domain.Attendance `json:"attendance"`
+	Notice     bool               `json:"absenceNotice"`
 }
 
 // Roster returns every course member with the session's attendance state, so

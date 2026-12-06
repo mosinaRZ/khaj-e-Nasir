@@ -5,11 +5,13 @@ FROM golang:1.22-alpine AS build
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=$GOPROXY CGO_ENABLED=0
 WORKDIR /src
-COPY go.mod go.sum* ./
-RUN go mod download
+# go.sum is mandatory: the build fails without it so that dependencies are always
+# verified (create it once with `go mod tidy` and commit it).
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
 COPY . .
-RUN go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server \
- && go build -trimpath -ldflags="-s -w" -o /out/seed ./cmd/seed
+RUN go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/server ./cmd/server \
+ && go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/seed ./cmd/seed
 
 FROM alpine:3.20
 RUN adduser -D -u 10001 app && mkdir -p /data/uploads /data/recordings && chown -R app /data

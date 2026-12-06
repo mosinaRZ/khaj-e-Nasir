@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -27,6 +28,12 @@ type FindOpts struct {
 	Limit      int64
 	Projection bson.M
 }
+
+// Pagination bounds enforced by FindPage, whatever the HTTP layer passed in.
+const (
+	MaxPageLimit = 200
+	MaxSkip      = 100000
+)
 
 // Page is a paginated result.
 type Page[T any] struct {
@@ -57,23 +64,57 @@ func Live(filter bson.M) bson.M {
 	return out
 }
 
-// Insert stores a new document, assigning ID, timestamps and version 1.
-func (s *Store[T]) Insert(ctx context.Context, doc *T) error {
+// wrapDup converts a MongoDB duplicate-key error into a 409 Conflict with the
+// stable code "duplicate"; any other error is returned unchanged.
+func wrapDup(err error) error {
+	if err != nil && mongo.IsDuplicateKeyError(err) {
+		return apperr.Conflict("a record with the same unique value already exists").WithCode("duplicate")
+	}
+	return err
+}
+
+// prepare assigns ID, timestamps and version 1 to a new document.
+func prepare[T any](doc *T, now time.Time) error {
 	e, ok := any(doc).(Entity)
 	if !ok {
 		return fmt.Errorf("mongox: %T does not embed Base", doc)
 	}
 	m := e.Meta()
-	now := timex.Now()
 	if m.ID == "" {
 		m.ID = idgen.New()
 	}
 	m.CreatedAt, m.UpdatedAt, m.Version = now, now, 1
-	if _, err := s.col.InsertOne(ctx, doc); err != nil {
-		if mongo.IsDuplicateKeyError(err) {
-			return apperr.Conflict("a record with the same unique value already exists").WithCode("duplicate")
-		}
+	return nil
+}
+
+// Insert stores a new document, assigning ID, timestamps and version 1.
+func (s *Store[T]) Insert(ctx context.Context, doc *T) error {
+	if err := prepare(doc, timex.Now()); err != nil {
 		return err
+	}
+	if _, err := s.col.InsertOne(ctx, doc); err != nil {
+		return wrapDup(err)
+	}
+	return nil
+}
+
+// InsertMany stores several new documents in one round trip (all documents
+// receive ID, timestamps and version 1). Run it inside a transaction when the
+// batch must be all-or-nothing.
+func (s *Store[T]) InsertMany(ctx context.Context, docs []*T) error {
+	if len(docs) == 0 {
+		return nil
+	}
+	now := timex.Now()
+	items := make([]any, 0, len(docs))
+	for _, d := range docs {
+		if err := prepare(d, now); err != nil {
+			return err
+		}
+		items = append(items, d)
+	}
+	if _, err := s.col.InsertMany(ctx, items); err != nil {
+		return wrapDup(err)
 	}
 	return nil
 }
@@ -147,6 +188,15 @@ func (s *Store[T]) GetMany(ctx context.Context, ids []string) ([]T, error) {
 
 // FindPage returns one page of documents plus the total match count.
 func (s *Store[T]) FindPage(ctx context.Context, filter bson.M, sort bson.D, page, limit int) (*Page[T], error) {
+	if page < 1 {
+		page = 1
+	}
+	if limit < 1 || limit > MaxPageLimit {
+		limit = MaxPageLimit
+	}
+	if (page-1)*limit > MaxSkip {
+		return nil, apperr.Validation("page is too deep; narrow the search with filters instead")
+	}
 	total, err := s.Count(ctx, filter)
 	if err != nil {
 		return nil, err
@@ -204,7 +254,7 @@ func (s *Store[T]) Raw(ctx context.Context, filter bson.M, update bson.M, many b
 		res, err = s.col.UpdateOne(ctx, Live(filter), update)
 	}
 	if err != nil {
-		return 0, err
+		return 0, wrapDup(err)
 	}
 	return res.MatchedCount, nil
 }
@@ -222,7 +272,7 @@ func (s *Store[T]) Save(ctx context.Context, doc *T) error {
 	res, err := s.col.ReplaceOne(ctx, bson.M{"_id": m.ID, "version": old}, doc)
 	if err != nil {
 		m.Version = old
-		return err
+		return wrapDup(err)
 	}
 	if res.MatchedCount == 0 {
 		m.Version = old

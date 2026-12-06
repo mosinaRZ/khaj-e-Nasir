@@ -33,10 +33,20 @@ type PaymentInput struct {
 }
 
 // RecordPayment stores a payment with a receipt number and its ledger line
-// atomically. Overpaying a fee is rejected.
+// atomically. Every payment belongs to a fee (and, optionally, to one of its
+// installments); overpaying the fee is rejected.
+//
+// The overpayment check runs inside the same transaction as the insert and the
+// transaction first writes the fee document. Two concurrent payments for one
+// fee therefore collide on that write: the driver retries the loser, which then
+// sees the winner's payment, so the sum can never exceed the fee.
 func (s *Service) RecordPayment(ctx context.Context, in PaymentInput, by string) (*domain.PaymentRecord, error) {
+	in.FeeID, in.InstallmentID = strings.TrimSpace(in.FeeID), strings.TrimSpace(in.InstallmentID)
 	if in.Amount <= 0 || !paymentMethods[in.Method] {
 		return nil, apperr.Validation("amount must be positive and method one of cash, card_to_card, pos, other")
+	}
+	if in.FeeID == "" {
+		return nil, apperr.Validation("feeId is required: a payment is always recorded against a fee")
 	}
 	st, err := s.dir.Get(ctx, in.StudentID)
 	if err != nil {
@@ -44,11 +54,6 @@ func (s *Service) RecordPayment(ctx context.Context, in PaymentInput, by string)
 	}
 	if st.Kind != domain.KindStudent {
 		return nil, apperr.Validation("payments are recorded for students")
-	}
-	if in.FeeID != "" {
-		if err := s.checkOverpay(ctx, in); err != nil {
-			return nil, err
-		}
 	}
 	paidAt := in.PaidAt.UTC()
 	if in.PaidAt.IsZero() {
@@ -58,6 +63,12 @@ func (s *Service) RecordPayment(ctx context.Context, in PaymentInput, by string)
 		PaidAt: paidAt, Method: in.Method, Reference: strings.TrimSpace(in.Reference), Note: in.Note}
 	p.CreatedBy = by
 	err = s.client.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.fees.Update(ctx, in.FeeID, bson.M{}); err != nil {
+			return err
+		}
+		if err := s.checkOverpay(ctx, in); err != nil {
+			return err
+		}
 		n, err := mongox.NextSeq(ctx, s.client.DB, "receipt")
 		if err != nil {
 			return err
@@ -74,7 +85,9 @@ func (s *Service) RecordPayment(ctx context.Context, in PaymentInput, by string)
 	return p, nil
 }
 
-// checkOverpay verifies the fee belongs to the student and is not overpaid.
+// checkOverpay verifies that the fee belongs to the student, that the
+// installment (when given) belongs to the fee, and that the payment does not
+// exceed what is still owed. It must run inside the payment's transaction.
 func (s *Service) checkOverpay(ctx context.Context, in PaymentInput) error {
 	f, err := s.fees.Get(ctx, in.FeeID)
 	if err != nil {
@@ -82,6 +95,15 @@ func (s *Service) checkOverpay(ctx context.Context, in PaymentInput) error {
 	}
 	if f.StudentID != in.StudentID {
 		return apperr.Validation("the fee belongs to another student")
+	}
+	if in.InstallmentID != "" {
+		inst, err := s.insts.Get(ctx, in.InstallmentID)
+		if err != nil {
+			return err
+		}
+		if inst.FeeID != in.FeeID {
+			return apperr.Validation("the installment belongs to another fee")
+		}
 	}
 	paid, err := s.paidOnFee(ctx, in.FeeID)
 	if err != nil {

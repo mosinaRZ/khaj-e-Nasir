@@ -11,6 +11,7 @@ import (
 	"khajenasir-man/internal/domain"
 	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/livekit"
+	"khajenasir-man/internal/platform/logx"
 )
 
 // HandleWebhook processes one verified LiveKit webhook event.
@@ -79,7 +80,7 @@ func (s *Service) ensureRecording(ctx context.Context, sess *domain.Session) err
 	}
 	egressID, err := s.lk.StartRoomCompositeEgress(ctx, roomName(sess.ID), strings.TrimRight(s.cfg.EgressDir, "/")+"/"+rel)
 	if err != nil {
-		_ = s.recs.Update(ctx, rec.ID, bson.M{"status": domain.RecFailed})
+		logx.IfErr(s.recs.Update(ctx, rec.ID, bson.M{"status": domain.RecFailed}), "could not mark the recording as failed")
 		slog.Error("live: starting the recording failed", "session", sess.ID, "err", err)
 		return nil
 	}

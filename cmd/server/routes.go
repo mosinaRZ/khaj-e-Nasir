@@ -59,7 +59,7 @@ func (s *Services) coreRoutes() []httpx.Route {
 	authz := s.RBAC
 	var out []httpx.Route
 	out = append(out, auth.NewHandler(s.Auth).Routes()...)
-	out = append(out, users.NewHandler(s.Users, authz, s.Audit, s.UploadFiles).Routes()...)
+	out = append(out, users.NewHandler(s.Users, authz, s.RBAC, s.Audit, s.UploadFiles).Routes()...)
 	out = append(out, rbac.NewHandler(s.RBAC, s.Audit).Routes()...)
 	out = append(out, audit.NewHandler(s.Audit).Routes()...)
 	out = append(out, settings.NewHandler(s.Settings, s.Audit).Routes()...)

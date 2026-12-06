@@ -40,12 +40,12 @@ func (h *Handler) recordGrades(w http.ResponseWriter, r *http.Request) error {
 // updateGrade edits a grade; the previous value is kept in the audit log.
 func (h *Handler) updateGrade(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		Score    *float64 `json:"score"`
-		MaxScore *float64 `json:"maxScore"`
-		Title    *string  `json:"title"`
-		Note     *string  `json:"note"`
-		Delivered *bool   `json:"delivered"`
-		Reason   string   `json:"reason"`
+		Score     *float64 `json:"score"`
+		MaxScore  *float64 `json:"maxScore"`
+		Title     *string  `json:"title"`
+		Note      *string  `json:"note"`
+		Delivered *bool    `json:"delivered"`
+		Reason    string   `json:"reason"`
 	}
 	if err := httpx.Decode(r, &in); err != nil {
 		return err

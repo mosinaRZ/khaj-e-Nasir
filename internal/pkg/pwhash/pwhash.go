@@ -54,6 +54,16 @@ func Verify(password, encoded string) bool {
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
+// burnSalt is the fixed salt used by Burn.
+var burnSalt = []byte("khajenasir-burn-")
+
+// Burn performs the same Argon2id work as Verify without comparing anything.
+// Login code calls it for unknown accounts so that the response time of "no
+// such account" cannot be told apart from a wrong password.
+func Burn(password string) {
+	_ = argon2.IDKey([]byte(password), burnSalt, timeCost, memoryKB, threads, keyLen)
+}
+
 // CheckStrength validates the password policy (minimum length, not blank).
 func CheckStrength(password string) error {
 	if len(strings.TrimSpace(password)) < MinLength {

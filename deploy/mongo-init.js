@@ -1,4 +1,5 @@
 // Initiates a single-node replica set (needed for multi-document transactions).
+// Runs with the root credentials passed by docker-compose.
 try {
   rs.status();
   print("replica set already initiated");

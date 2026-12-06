@@ -13,6 +13,7 @@ import (
 	"khajenasir-man/internal/modules/sms"
 	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/apperr"
+	"khajenasir-man/internal/platform/logx"
 )
 
 // UpdateInput is a partial exam update.
@@ -139,8 +140,8 @@ func (s *Service) announce(ctx context.Context, e *domain.ExamEvent, tpl, notice
 	}
 	members, _ := s.deps.Courses.MemberIDs(ctx, e.CourseID)
 	params := examParams(e, course.Name)
-	_ = s.deps.Notifier.Notify(ctx, s.withGuardians(ctx, members), notifications.Notice{Type: noticeType, Title: titlePrefix + e.Title,
-		Body: course.Name, Data: map[string]any{"examId": e.ID, "courseId": e.CourseID}})
+	logx.IfErr(s.deps.Notifier.Notify(ctx, s.withGuardians(ctx, members), notifications.Notice{Type: noticeType, Title: titlePrefix + e.Title,
+		Body: course.Name, Data: map[string]any{"examId": e.ID, "courseId": e.CourseID}}), "exam notification failed")
 	key := noticeType + ":" + e.ID + ":" + params["date"] + params["time"]
-	_ = s.sendSMS(ctx, members, "both", tpl, params, key)
+	logx.IfErr(s.sendSMS(ctx, members, "both", tpl, params, key), "exam notification failed")
 }

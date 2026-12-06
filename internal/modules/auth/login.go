@@ -2,10 +2,12 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo/options"
 
 	"khajenasir-man/internal/domain"
 	"khajenasir-man/internal/pkg/phone"
@@ -13,6 +15,7 @@ import (
 	"khajenasir-man/internal/pkg/timex"
 	"khajenasir-man/internal/platform/apperr"
 	"khajenasir-man/internal/platform/authctx"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/mongox"
 )
 
@@ -74,82 +77,112 @@ func (s *Service) Activate(ctx context.Context, in ActivateInput) (*TokenPair, e
 	return s.createSession(ctx, u, in.Device)
 }
 
-// LoginPassword authenticates with phone and password.
+// errInvalidCredentials is the only answer an unauthenticated caller ever gets
+// for a failed password login, whatever the reason (unknown number, account not
+// activated, inactive, no password set, wrong password).
+func errInvalidCredentials() *apperr.Error {
+	return apperr.Unauthorized("invalid phone or password").WithCode("invalid_credentials")
+}
+
+// LoginPassword authenticates with phone and password. Before the password has
+// been verified every failure looks identical and takes the same time, so the
+// endpoint cannot be used to find out which phone numbers have an account.
 func (s *Service) LoginPassword(ctx context.Context, in LoginInput) (*TokenPair, error) {
 	p, err := phone.Normalize(in.Phone)
 	if err != nil {
 		return nil, apperr.Validation(err.Error())
 	}
-	u, err := s.loadLoginUser(ctx, p)
+	u, err := s.users.ByPhone(ctx, p)
 	if err != nil {
 		return nil, err
+	}
+	if u == nil {
+		pwhash.Burn(in.Password)
+		s.recordEvent(ctx, "", p, false, "unknown_phone", false)
+		return nil, errInvalidCredentials()
 	}
 	cred, err := s.creds.FindOneOrNil(ctx, bson.M{"_id": u.ID})
 	if err != nil {
 		return nil, err
 	}
-	if cred == nil || cred.PasswordHash == "" {
-		return nil, apperr.Forbidden("password is not set; activate the account first").WithCode("not_activated")
+	if cred == nil || cred.PasswordHash == "" || u.Status == domain.UserPending {
+		pwhash.Burn(in.Password)
+		s.recordEvent(ctx, u.ID, p, false, "not_activated", false)
+		return nil, errInvalidCredentials()
 	}
 	if cred.LockedUntil != nil && cred.LockedUntil.After(timex.Now()) {
 		s.recordEvent(ctx, u.ID, p, false, "locked", false)
 		return nil, apperr.TooMany("account is temporarily locked").WithCode("account_locked")
 	}
 	if !pwhash.Verify(in.Password, cred.PasswordHash) {
-		s.registerFailure(ctx, u.ID, p, cred)
-		return nil, apperr.Unauthorized("invalid phone or password").WithCode("invalid_credentials")
+		s.registerFailure(ctx, u.ID, p)
+		return nil, errInvalidCredentials()
+	}
+	if u.Status == domain.UserInactive {
+		// the caller proved they own the account, so telling them is not a leak
+		s.recordEvent(ctx, u.ID, p, false, "inactive", false)
+		return nil, apperr.Forbidden("account is inactive").WithCode("account_inactive")
 	}
 	if cred.FailedAttempts > 0 || cred.LockedUntil != nil {
-		_, _ = s.creds.Raw(ctx, bson.M{"_id": u.ID}, bson.M{"$set": bson.M{"failedAttempts": 0}, "$unset": bson.M{"lockedUntil": ""}}, false)
+		if err := s.Unlock(ctx, u.ID); err != nil {
+			slog.Warn("auth: could not reset the failure counter", "user", u.ID, "err", err)
+		}
 	}
 	return s.finishLogin(ctx, u, p, in.Device, in.ReplaceDeviceID, in.OTP, false)
 }
 
-// LoginOTP authenticates with a one-time code sent to the phone.
+// LoginOTP authenticates with a one-time code sent to the phone. The code is
+// verified (and its attempt counted) before the account state is looked at, so
+// unknown, pending and inactive numbers all end with the same generic error.
 func (s *Service) LoginOTP(ctx context.Context, in OTPLoginInput) (*TokenPair, error) {
 	p, err := phone.Normalize(in.Phone)
 	if err != nil {
 		return nil, apperr.Validation(err.Error())
 	}
-	u, err := s.loadLoginUser(ctx, p)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.verifyOTP(ctx, p, domain.OTPLogin, in.OTP); err != nil {
-		s.recordEvent(ctx, u.ID, p, false, "bad_otp", false)
-		return nil, err
-	}
-	return s.finishLogin(ctx, u, p, in.Device, in.ReplaceDeviceID, "", true)
-}
-
-// loadLoginUser finds the account for a login attempt and checks its status.
-func (s *Service) loadLoginUser(ctx context.Context, p string) (*domain.User, error) {
 	u, err := s.users.ByPhone(ctx, p)
 	if err != nil {
 		return nil, err
 	}
-	if u == nil {
-		s.recordEvent(ctx, "", p, false, "unknown_phone", false)
-		return nil, apperr.Unauthorized("invalid phone or password").WithCode("invalid_credentials")
+	if err := s.verifyOTP(ctx, p, domain.OTPLogin, in.OTP); err != nil {
+		uid := ""
+		if u != nil {
+			uid = u.ID
+		}
+		s.recordEvent(ctx, uid, p, false, "bad_otp", false)
+		return nil, err
 	}
-	switch u.Status {
-	case domain.UserPending:
-		return nil, apperr.Forbidden("account is not activated yet").WithCode("not_activated")
-	case domain.UserInactive:
-		return nil, apperr.Forbidden("account is inactive").WithCode("account_inactive")
+	if u == nil || u.Status != domain.UserActive {
+		return nil, apperr.Unauthorized("invalid or expired code").WithCode("invalid_otp")
 	}
-	return u, nil
+	return s.finishLogin(ctx, u, p, in.Device, in.ReplaceDeviceID, "", true)
 }
 
-// registerFailure counts a failed password attempt and locks after too many.
-func (s *Service) registerFailure(ctx context.Context, userID, p string, cred *domain.Credential) {
+// registerFailure counts a failed password attempt and locks the account after
+// too many. Both steps are single atomic updates, so parallel requests cannot
+// slip past the limit by reading the same counter value.
+func (s *Service) registerFailure(ctx context.Context, userID, p string) {
 	s.recordEvent(ctx, userID, p, false, "bad_password", false)
-	set := bson.M{"failedAttempts": cred.FailedAttempts + 1}
-	if cred.FailedAttempts+1 >= maxFailures {
-		set["failedAttempts"] = 0
-		set["lockedUntil"] = timex.Now().Add(lockDuration)
+	now := timex.Now()
+	var cred domain.Credential
+	err := s.creds.Col().FindOneAndUpdate(ctx, bson.M{"_id": userID},
+		bson.M{"$inc": bson.M{"failedAttempts": 1, "version": 1}, "$set": bson.M{"updatedAt": now}},
+		options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&cred)
+	if err != nil {
+		slog.Warn("auth: could not count a failed login", "user", userID, "err", err)
+		return
 	}
-	_ = s.creds.Update(ctx, userID, set)
+	if cred.FailedAttempts < maxFailures {
+		return
+	}
+	// Only the request that finds the counter at the limit locks the account
+	// and resets it; later parallel requests match nothing.
+	_, err = s.creds.Col().UpdateOne(ctx,
+		bson.M{"_id": userID, "failedAttempts": bson.M{"$gte": maxFailures}},
+		bson.M{"$set": bson.M{"failedAttempts": 0, "lockedUntil": now.Add(lockDuration), "updatedAt": now},
+			"$inc": bson.M{"version": 1}})
+	if err != nil {
+		slog.Warn("auth: could not lock the account", "user", userID, "err", err)
+	}
 }
 
 // finishLogin enforces the device limit and creates the session.
@@ -218,5 +251,5 @@ func (s *Service) isUnusualIP(ctx context.Context, userID string) bool {
 func (s *Service) recordEvent(ctx context.Context, userID, p string, ok bool, reason string, unusual bool) {
 	m := authctx.MetaFrom(ctx)
 	ev := &domain.LoginEvent{UserID: userID, Phone: p, Success: ok, Reason: reason, IP: m.IP, UserAgent: clip(m.UserAgent, 200), Unusual: unusual}
-	_ = s.events.Insert(ctx, ev)
+	logx.IfErr(s.events.Insert(ctx, ev), "could not store the login event")
 }

@@ -21,31 +21,33 @@ import (
 
 // Service implements user and relation business logic.
 type Service struct {
-	users *mongox.Store[domain.User]
-	rels  *mongox.Store[domain.Relation]
-	enrs  *mongox.Store[domain.Enrollment]
-	bus   *events.Bus
+	client *mongox.Client
+	users  *mongox.Store[domain.User]
+	rels   *mongox.Store[domain.Relation]
+	enrs   *mongox.Store[domain.Enrollment]
+	bus    *events.Bus
 }
 
 // CreateInput is the data needed to create a person.
 type CreateInput struct {
-	FirstName       string          `json:"firstName"`
-	LastName        string          `json:"lastName"`
-	NationalID      string          `json:"nationalId"`
-	Phone           string          `json:"phone"`
-	BirthDate       string          `json:"birthDate"` // YYYY-MM-DD (optional)
-	Kind            domain.UserKind `json:"kind"`
-	Title           string          `json:"title"`
-	ParentPhone     string          `json:"parentPhone"`
+	FirstName   string          `json:"firstName"`
+	LastName    string          `json:"lastName"`
+	NationalID  string          `json:"nationalId"`
+	Phone       string          `json:"phone"`
+	BirthDate   string          `json:"birthDate"` // YYYY-MM-DD (optional)
+	Kind        domain.UserKind `json:"kind"`
+	Title       string          `json:"title"`
+	ParentPhone string          `json:"parentPhone"`
 }
 
 // NewService creates the users service.
 func NewService(c *mongox.Client, bus *events.Bus) *Service {
 	return &Service{
-		users: mongox.NewStore[domain.User](c.DB, domain.ColUsers),
-		rels:  mongox.NewStore[domain.Relation](c.DB, domain.ColRelations),
-		enrs:  mongox.NewStore[domain.Enrollment](c.DB, domain.ColEnrollments),
-		bus:   bus,
+		client: c,
+		users:  mongox.NewStore[domain.User](c.DB, domain.ColUsers),
+		rels:   mongox.NewStore[domain.Relation](c.DB, domain.ColRelations),
+		enrs:   mongox.NewStore[domain.Enrollment](c.DB, domain.ColEnrollments),
+		bus:    bus,
 	}
 }
 
@@ -56,7 +58,7 @@ func (s *Service) EnsureIndexes(ctx context.Context) error {
 		mongox.Idx("kind", "status"), mongox.Idx("lastName", "firstName")); err != nil {
 		return err
 	}
-	return mongox.EnsureIndexes(ctx, s.rels.Col(), mongox.Unique("guardianId", "studentId"), mongox.Idx("studentId"))
+	return mongox.EnsureIndexes(ctx, s.rels.Col(), mongox.UniqueLive("guardianId", "studentId"), mongox.Idx("studentId"))
 }
 
 // Create validates and stores a person. A student with a parent phone is
@@ -72,13 +74,19 @@ func (s *Service) Create(ctx context.Context, in CreateInput, by string) (*domai
 			return nil, err
 		}
 	}
-	if err := s.users.Insert(ctx, u); err != nil {
-		return nil, err
-	}
-	if guardianID != "" {
-		if err := s.AddChild(ctx, guardianID, u.ID, by); err != nil {
-			return nil, err
+	// The user and the guardian link are written atomically: a failure while
+	// linking must not leave a student without the guardian that was requested.
+	err = s.client.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.users.Insert(ctx, u); err != nil {
+			return err
 		}
+		if guardianID == "" {
+			return nil
+		}
+		return s.AddChild(ctx, guardianID, u.ID, by)
+	})
+	if err != nil {
+		return nil, err
 	}
 	s.bus.Publish(ctx, events.TopicUserCreated, events.UserCreated{UserID: u.ID, Kind: string(u.Kind)})
 	return u, nil
@@ -169,16 +177,34 @@ func (s *Service) DisplayNames(ctx context.Context, ids []string) (map[string]st
 }
 
 // Update applies a partial update (normalizing and validating each field).
+// A changed phone number ends every session of the account, because the new
+// number may belong to somebody else than the person who logged in before.
+// A duplicate phone number or national ID is reported as 409 Conflict.
 func (s *Service) Update(ctx context.Context, id string, set bson.M) (*domain.User, error) {
-	if v, ok := set["phone"].(string); ok && v != "" {
+	before, err := s.users.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range []string{"firstName", "lastName"} {
+		if v, ok := set[k].(string); ok {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				return nil, apperr.Validation(k + " cannot be empty")
+			}
+			set[k] = v
+		}
+	}
+	phoneChanged := false
+	if v, ok := set["phone"].(string); ok {
 		p, err := phone.Normalize(v)
 		if err != nil {
 			return nil, apperr.Validation("phone: " + err.Error())
 		}
 		set["phone"] = p
+		phoneChanged = p != before.Phone
 	}
 	if v, ok := set["nationalId"].(string); ok {
-		nid := persian.ToASCIIDigits(v)
+		nid := persian.ToASCIIDigits(strings.TrimSpace(v))
 		if !nationalid.Valid(nid) {
 			return nil, apperr.Validation("nationalId is not valid")
 		}
@@ -186,6 +212,9 @@ func (s *Service) Update(ctx context.Context, id string, set bson.M) (*domain.Us
 	}
 	if err := s.users.Update(ctx, id, set); err != nil {
 		return nil, err
+	}
+	if phoneChanged {
+		s.bus.Publish(ctx, events.TopicUserPhoneChanged, events.UserPhoneChanged{UserID: id})
 	}
 	return s.users.Get(ctx, id)
 }

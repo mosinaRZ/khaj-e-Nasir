@@ -60,3 +60,10 @@ const TopicUserDeactivated = "user.deactivated"
 
 // UserDeactivated is published after a user is deactivated (sessions must be revoked).
 type UserDeactivated struct{ UserID string }
+
+// TopicUserPhoneChanged is published when the phone number of an account was
+// changed by an administrator (the sessions of the old number must end).
+const TopicUserPhoneChanged = "user.phone_changed"
+
+// UserPhoneChanged is published after the phone number of a user changed.
+type UserPhoneChanged struct{ UserID string }

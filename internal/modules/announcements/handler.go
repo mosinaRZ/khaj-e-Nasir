@@ -79,9 +79,9 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 // update edits an announcement the caller may manage.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		Title     *string `json:"title"`
-		Body      *string `json:"body"`
-		Pinned    *bool   `json:"pinned"`
+		Title  *string `json:"title"`
+		Body   *string `json:"body"`
+		Pinned *bool   `json:"pinned"`
 	}
 	if err := httpx.Decode(r, &in); err != nil {
 		return err

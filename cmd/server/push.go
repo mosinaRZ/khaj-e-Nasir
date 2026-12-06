@@ -18,10 +18,10 @@ import (
 func (s *Services) registerPushHandlers() {
 	s.Sync.RegisterPush("attendance.record", func(ctx context.Context, p authctx.Principal, payload json.RawMessage) error {
 		var in struct {
-			SessionID      string                   `json:"sessionId"`
-			Entries        []attendance.EntryInput  `json:"entries"`
-			ClientTime     time.Time                `json:"clientTime"`
-			IdempotencyKey string                   `json:"idempotencyKey"`
+			SessionID      string                  `json:"sessionId"`
+			Entries        []attendance.EntryInput `json:"entries"`
+			ClientTime     time.Time               `json:"clientTime"`
+			IdempotencyKey string                  `json:"idempotencyKey"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return apperr.BadRequest("invalid attendance payload")

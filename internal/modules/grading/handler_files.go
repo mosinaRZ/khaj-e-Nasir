@@ -8,6 +8,7 @@ import (
 	"khajenasir-man/internal/domain"
 	"khajenasir-man/internal/platform/apperr"
 	"khajenasir-man/internal/platform/httpx"
+	"khajenasir-man/internal/platform/logx"
 	"khajenasir-man/internal/platform/storage"
 )
 
@@ -43,7 +44,7 @@ func (h *Handler) uploadAttachment(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if err := h.svc.AddAttachment(r.Context(), id, domain.Attachment{Name: name, Path: rel, Size: size}); err != nil {
-		_ = h.files.Remove(rel)
+		logx.IfErr(h.files.Remove(rel), "could not remove an uploaded file")
 		return err
 	}
 	httpx.NoContent(w)

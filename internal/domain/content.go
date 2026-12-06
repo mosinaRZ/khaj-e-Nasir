@@ -8,12 +8,12 @@ import (
 
 // Conversation is a direct chat thread between two people.
 type Conversation struct {
-	mongox.Base   `bson:",inline"`
+	mongox.Base    `bson:",inline"`
 	ParticipantIDs []string  `bson:"participantIds" json:"participantIds"`
-	OnBehalfOf    string    `bson:"onBehalfOf,omitempty" json:"onBehalfOf,omitempty"`
-	LastMessageAt time.Time `bson:"lastMessageAt" json:"lastMessageAt"`
-	LastPreview   string    `bson:"lastPreview,omitempty" json:"lastPreview,omitempty"`
-	LastSenderID  string    `bson:"lastSenderId,omitempty" json:"lastSenderId,omitempty"`
+	OnBehalfOf     string    `bson:"onBehalfOf,omitempty" json:"onBehalfOf,omitempty"`
+	LastMessageAt  time.Time `bson:"lastMessageAt" json:"lastMessageAt"`
+	LastPreview    string    `bson:"lastPreview,omitempty" json:"lastPreview,omitempty"`
+	LastSenderID   string    `bson:"lastSenderId,omitempty" json:"lastSenderId,omitempty"`
 }
 
 // Message is one chat message.
