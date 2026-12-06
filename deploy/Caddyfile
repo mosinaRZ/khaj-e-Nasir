@@ -1,0 +1,12 @@
+# API: https://{$API_DOMAIN}  ->  api:8080   (SSE and large downloads are streamed unbuffered)
+{$API_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy api:8080 {
+		flush_interval -1
+	}
+}
+
+# LiveKit signalling: wss://{$LIVE_DOMAIN}  ->  livekit:7880
+{$LIVE_DOMAIN} {
+	reverse_proxy livekit:7880
+}

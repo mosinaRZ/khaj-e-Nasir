@@ -1,0 +1,101 @@
+# Full single-VPS stack. Copy .env.example to .env and edit it first.
+# Only Caddy (80/443), LiveKit media ports and the TURN ports are exposed.
+services:
+  mongo:
+    image: mongo:7
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes: ["./data/mongo:/data/db"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  mongo-init:   # one-shot: initiates the single-node replica set
+    image: mongo:7
+    depends_on: { mongo: { condition: service_healthy } }
+    volumes: ["./deploy/mongo-init.js:/init.js:ro"]
+    command: ["mongosh", "--host", "mongo", "--quiet", "/init.js"]
+    restart: "no"
+
+  redis:        # used only by LiveKit/Egress (not by the application)
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  livekit:
+    image: livekit/livekit-server:latest
+    environment:
+      LIVEKIT_KEYS: "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}"
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 50200
+          use_external_ip: true
+        redis:
+          address: redis:6379
+        turn:
+          enabled: true
+          domain: ${TURN_DOMAIN}
+          tls_port: 5349
+          udp_port: 3478
+          external_tls: true
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://api:8080/v1/live/webhook
+    ports:
+      - "7881:7881"
+      - "50000-50200:50000-50200/udp"
+      - "3478:3478/udp"
+    depends_on: [redis]
+    restart: unless-stopped
+
+  egress:       # automatic room-composite recording
+    image: livekit/egress:latest
+    environment:
+      EGRESS_CONFIG_BODY: |
+        api_key: ${LIVEKIT_API_KEY}
+        api_secret: ${LIVEKIT_API_SECRET}
+        ws_url: ws://livekit:7880
+        redis:
+          address: redis:6379
+        health_port: 8081
+    cap_add: ["SYS_ADMIN"]
+    shm_size: "2gb"
+    volumes: ["./data/recordings:/out"]
+    depends_on: [redis, livekit]
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      args: { GOPROXY: "${GOPROXY:-https://proxy.golang.org,direct}" }
+    env_file: .env
+    environment:
+      MONGO_URI: "mongodb://mongo:27017/?replicaSet=rs0"
+      LIVEKIT_API_URL: "http://livekit:7880"
+      UPLOADS_DIR: /data/uploads
+      RECORDINGS_DIR: /data/recordings
+      TRUST_PROXY: "true"
+    volumes:
+      - ./data/uploads:/data/uploads
+      - ./data/recordings:/data/recordings
+    depends_on:
+      mongo: { condition: service_healthy }
+      mongo-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  caddy:        # TLS termination and reverse proxy
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+    environment:
+      API_DOMAIN: ${API_DOMAIN}
+      LIVE_DOMAIN: ${LIVE_DOMAIN}
+    depends_on: [api, livekit]
+    restart: unless-stopped
