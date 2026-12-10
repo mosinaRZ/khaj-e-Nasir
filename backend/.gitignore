@@ -1,0 +1,13 @@
+# Binaries and build output
+/bin/
+*.exe
+# Local environment and data
+.env
+/data/
+/uploads/
+/recordings/
+/backups/
+# IDE
+.idea/
+.vscode/
+deploy/secrets/
