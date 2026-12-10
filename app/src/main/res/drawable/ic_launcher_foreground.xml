@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- آیکن موقت: کلاه فارغ‌التحصیلی ساده. با آیکن نهایی جایگزین شود. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M54,32 L88,50 L54,68 L20,50 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M36,60 L36,72 Q54,82 72,72 L72,60 L54,70 Z" />
+</vector>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- آبی الکتریسیته‌ی مایل به سیان؛ هم‌خوان با core/designsystem/Color.kt -->
+  <color name="sw_paper">#FFEAF6FF</color>
+  <color name="sw_accent">#FF0069D4</color>
+  <color name="sw_ink">#FF06182B</color>
+</resources>
